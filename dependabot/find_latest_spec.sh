@@ -37,7 +37,7 @@ fi
 echo "[DEBUG] Searching for files matching regex: $SPEC_REGEX" >&2
 
 # Find all files matching the regex pattern
-# Strategy: Select file with highest version number in path (v4.2 > v4.1 > v3.0)
+# Strategy: Select file with highest version number in path OR filename (v4.2 > v4.1 > v3.0)
 # If versions are equal, use most recent commit timestamp
 BEST_FILE=""
 BEST_COMMIT_DATE=""
@@ -58,13 +58,23 @@ while IFS= read -r file; do
     if echo "$filename" | grep -E "$SPEC_REGEX" > /dev/null; then
         echo "[DEBUG] Match found: $file" >&2
 
-        # CHANGE 2: Extract version number from path with support for semantic versioning
-        # Supports: /v4/, /v4.2/, /v4.2.1/, etc.
+        # IMPROVED: Extract version number from BOTH path and filename with support for semantic versioning
+        # Supports: /v4/, /v4.2/, /v4.2.1/ in paths
+        # Also supports: swagger-v2.1.json, spec-v3.0.yaml in filenames
         version_num=0
         version_string=""
+
+        # First try to extract from path (e.g., /v4.2/ or /v4/)
         if [[ "$file" =~ /v([0-9]+(\.[0-9]+)*)/ ]]; then
             version_string="${BASH_REMATCH[1]}"
+            echo "[DEBUG]   Found version in path: v$version_string" >&2
+        # If not found in path, try to extract from filename (e.g., swagger-v2.1.json)
+        elif [[ "$filename" =~ -v([0-9]+(\.[0-9]+)*)\.(json|yaml|yml)$ ]] || [[ "$filename" =~ _v([0-9]+(\.[0-9]+)*)\.(json|yaml|yml)$ ]]; then
+            version_string="${BASH_REMATCH[1]}"
+            echo "[DEBUG]   Found version in filename: v$version_string" >&2
+        fi
 
+        if [ -n "$version_string" ]; then
             # Convert to comparable number: v2.1.3 -> 2001003 (assumes max 999 for minor/patch)
             IFS='.' read -ra VERSION_PARTS <<< "$version_string"
             major="${VERSION_PARTS[0]:-0}"
@@ -85,8 +95,10 @@ while IFS= read -r file; do
         is_better=0
         if [ "$version_num" -gt "$BEST_VERSION_NUM" ]; then
             is_better=1
+            echo "[DEBUG]   -> Better version ($version_num > $BEST_VERSION_NUM)" >&2
         elif [ "$version_num" -eq "$BEST_VERSION_NUM" ] && [ "$commit_timestamp" -gt "$BEST_COMMIT_TIMESTAMP" ]; then
             is_better=1
+            echo "[DEBUG]   -> Same version but newer commit ($commit_timestamp > $BEST_COMMIT_TIMESTAMP)" >&2
         fi
 
         if [ "$is_better" -eq 1 ]; then
@@ -95,6 +107,7 @@ while IFS= read -r file; do
             BEST_COMMIT_TIMESTAMP=$commit_timestamp
             BEST_VERSION_NUM=$version_num
             BEST_VERSION_STRING=$version_string
+            echo "[DEBUG]   -> NEW BEST FILE" >&2
         fi
     fi
 done < <(find . -type f \( -name "*.json" -o -name "*.yaml" -o -name "*.yml" \))
